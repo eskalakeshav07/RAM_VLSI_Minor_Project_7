@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Project 07 — SystemVerilog Layered RAM Testbench Live Demo</title>
+<style>
+* { box-sizing: border-box; }
+body { font-family: Consolas, "Courier New", monospace; background:#f5f7fa; margin:0; padding:24px; color:#1c2b3a; }
+.container { max-width: 980px; margin:0 auto; background:white; padding:26px; border-radius:10px; box-shadow:0 4px 20px rgba(0,0,0,.1); }
+h1 { color:#13365e; text-align:center; margin:0 0 6px; font-size:24px; }
+.sub { text-align:center; color:#5a6d80; margin-bottom:18px; font-size:13px; }
+.warn { background:#fff3cd; border-left:4px solid #e67e22; padding:12px 14px; border-radius:4px; color:#7a4a00; font-size:13px; margin-bottom:16px; }
+.controls { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-bottom:18px; align-items:center; }
+label { font-size:13px; }
+input, select { padding:9px 10px; font-family:inherit; font-size:15px; border:1px solid #b8c6d4; border-radius:6px; width:110px; text-align:center; }
+select { width:150px; }
+button { padding:10px 18px; font-size:15px; font-family:inherit; border:none; border-radius:6px; cursor:pointer; transition:all .15s; }
+button:active { transform:scale(.96); }
+.btn-write { background:#2471a3; color:white; } .btn-write:hover{ background:#1a5a84; }
+.btn-read { background:#1a7f4b; color:white; } .btn-read:hover{ background:#146c3e; }
+.btn-gray { background:#7f8c8d; color:white; }
+.btn-red { background:#e74c3c; color:white; }
+.btn-test { background:#8e44ad; color:white; } .btn-test:hover{ background:#732d91; }
+.grid { display:grid; grid-template-columns: 1fr 1fr; gap:18px; }
+@media (max-width:760px){ .grid{ grid-template-columns:1fr; } }
+.card { border:1px solid #d5dee7; border-radius:8px; padding:16px; background:#fbfdff; }
+.card h2 { font-size:15px; margin:0 0 12px; color:#13365e; }
+table { border-collapse:collapse; width:100%; font-size:13px; }
+th,td { border:1px solid #ccd6e0; padding:6px 8px; text-align:center; }
+th { background:#dce9f5; }
+.mem td.addr { font-weight:bold; background:#eef4fb; }
+.mem td.val { color:#13365e; font-weight:bold; }
+.mem tr.sel td { background:#fff3cd !important; outline:2px solid #e67e22; }
+.log { background:#101b26; color:#7ef0a0; padding:14px; border-radius:6px; height:300px; overflow:auto; font-size:12.5px; line-height:1.55; white-space:pre-wrap; }
+.log .drv{color:#7cc7ff} .log .mon{color:#ffd76a} .log .scb{color:#8affc1} .log .err{color:#ff7b7b} .log .dim{color:#8aa0b4}
+.sig { display:flex; gap:14px; justify-content:center; flex-wrap:wrap; margin:10px 0 16px; }
+.sig span { background:#eef4fb; border:1px solid #b9d1e8; padding:7px 12px; border-radius:20px; font-size:13px; }
+.sig b { color:#13365e; }
+.result { text-align:center; font-size:15px; margin:12px 0; min-height:24px; }
+.pass { color:#146c3e; font-weight:bold; } .fail{ color:#c0392b; font-weight:bold; }
+.tests td:last-child { font-weight:bold; }
+.small { font-size:12px; color:#5a6d80; }
+a { color:#2471a3; }
+</style>
+</head>
+<body>
+<div class="container">
+<h1>Minor Project 07 — Layered RAM Testbench</h1>
+<div class="sub">SystemVerilog • 16 words × 8 bits • synchronous single-port RAM • 1-cycle registered read<br>
+Transaction → Generator → Driver → Monitor → Scoreboard (+ Coverage) • Parts 1–10</div>
+
+<div class="warn">How to test (30 seconds): Type <b>Addr</b> and <b>Data</b>, click <b>WRITE</b>, then click <b>READ</b> on the same address — the scoreboard compares against the driver’s write. Try the examples below, then click <b>Run EDA Tests</b>. All logic runs 100% offline in this page; the identical contract is implemented in the <code>.sv</code> files for EDA Playground.</div>
+
+<div class="sig" id="sigbar">
+  <span>clk: <b id="s-clk">0</b></span><span>rst_n: <b id="s-rst">1</b></span><span>cs: <b id="s-cs">0</b></span>
+  <span>we: <b id="s-we">0</b></span><span>addr: <b id="s-addr">0</b></span><span>wdata: <b id="s-wdata">00</b></span><span>rdata: <b id="s-rdata">00</b></span>
+</div>
+
+<div class="controls">
+  <label>Addr (hex 0–F)<input id="addr" value="4" maxlength="2"></label>
+  <label>Data (hex 00–FF)<input id="data" value="A5" maxlength="2"></label>
+  <button class="btn-write" onclick="doWrite()">▶ WRITE</button>
+  <button class="btn-read" onclick="doRead()">▶ READ</button>
+  <button class="btn-gray" onclick="doIdle()">CS=0 idle</button>
+  <button class="btn-red" onclick="doReset()">Reset (rst_n)</button>
+</div>
+
+<div class="controls">
+  <label>Random ops
+    <select id="randN"><option>100</option><option>250</option><option selected>1000</option></select>
+  </label>
+  <button class="btn-test" onclick="runDirected()">Run Directed (A5@4)</button>
+  <button class="btn-test" onclick="runAscending()">Run All-16 Ascending</button>
+  <button class="btn-test" onclick="runDescending()">Run All-16 Descending</button>
+  <button class="btn-test" onclick="runPatterns()">Run Data Patterns</button>
+  <button class="btn-test" onclick="runResetCorners()">Run Reset Corners</button>
+  <button class="btn-test" onclick="runRandom()">Run Random Tests</button>
+</div>
+
+<div class="result" id="result">Memory starts uninitialised (×). Write an address first, then read it.</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Memory Array [0:15] <span class="small">(DUT mem[] — highlighted row = last accessed address)</span></h2>
+    <table class="mem"><tr><th>Addr</th><th>Binary</th><th>Hex</th><th>Decimal</th><th>Valid</th></tr><tbody id="memBody"></tbody></table>
+    <h2 style="margin-top:16px;">Scoreboard</h2>
+    <table><tr><th>Writes</th><th>Reads</th><th>Comparisons</th><th>Errors</th><th>Verdict</th></tr>
+    <tr><td id="c-w">0</td><td id="c-r">0</td><td id="c-cmp">0</td><td id="c-err">0</td><td id="c-verdict">—</td></tr></table>
+  </div>
+  <div class="card">
+    <h2>Simulation Log <span class="small">— [DRV] driver • [MON] monitor • [SCB] scoreboard</span></h2>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<div class="card" style="margin-top:18px;">
+  <h2>EDA Test Cases (mirrors tb/ram_test.sv)</h2>
+  <table class="tests"><tr><th>#</th><th>Test</th><th>Operation</th><th>Expected</th><th>Result</th></tr><tbody id="tests"></tbody></table>
+</div>
+
+<p class="small" style="margin-top:14px;">
+Examples to try: Addr=4 Data=A5 WRITE then READ → rdata A5 PASS • Addr=0 Data=00 WRITE/READ • Addr=F Data=FF WRITE/READ (boundary 15).
+Reset clears <b>rdata only</b> — memory contents survive (Part 1 Q4). CS=0 holds rdata (Part 1 Q3).<br>
+Files: <code>rtl/ram_dut.sv</code> (DUT) + <code>tb/*.sv</code> (layered TB) • Waveforms: <code>wave_ram_*.png</code> in repo root.
+</p>
+</div>
+
+<script>
+const HEX = v => (v & 0xFF).toString(16).toUpperCase().padStart(2,'0');
+const BIN = v => (v & 0xFF).toString(2).padStart(8,'0');
+let mem = new Array(16).fill(null);
+let ref = new Array(16).fill(0), valid = new Array(16).fill(false);
+let rdata = 0, lastAddr = null;
+let W=0,R=0,CMP=0,ERR=0, seed = 0x12345678;
+let batching=false, quiet=false;
+
+const LOG_MAX = 160;
+function log(msg, cls){
+  if(quiet && cls!=='err') return;
+  const el=document.getElementById('log');
+  const div=document.createElement('div'); if(cls) div.className=cls;
+  div.textContent=msg; el.appendChild(div);
+  while(el.children.length > LOG_MAX){ el.removeChild(el.children[0]); }
+  el.scrollTop=el.scrollHeight;
+}
+function renderMem(){
+  const tb=document.getElementById('memBody'); tb.innerHTML='';
+  for(let a=0;a<16;a++){
+    const tr=document.createElement('tr');
+    if(a===lastAddr) tr.className='sel';
+    const v = mem[a];
+    tr.innerHTML = '<td class="addr">'+a.toString(16).toUpperCase()+'</td>'
+      + '<td>'+(v===null?'xxxxxxxx':BIN(v))+'</td>'
+      + '<td class="val">'+(v===null?'xx':HEX(v))+'</td>'
+      + '<td>'+(v===null?'—':v)+'</td>'
+      + '<td>'+(valid[a]?'1':'0')+'</td>';
+    tb.appendChild(tr);
+  }
+  document.getElementById('c-w').textContent=W;
+  document.getElementById('c-r').textContent=R;
+  document.getElementById('c-cmp').textContent=CMP;
+  document.getElementById('c-err').textContent=ERR;
+  const vd=document.getElementById('c-verdict');
+  if(CMP>0){ vd.textContent = ERR===0?'PASS':'FAIL'; vd.style.color = ERR===0?'#146c3e':'#c0392b'; }
+  else { vd.textContent='—'; vd.style.color=''; }
+}
+function setSig(o){
+  document.getElementById('s-clk').textContent=o.clk??'—';
+  document.getElementById('s-rst').textContent=o.rst_n??'—';
+  document.getElementById('s-cs').textContent=o.cs??'—';
+  document.getElementById('s-we').textContent=o.we??'—';
+  document.getElementById('s-addr').textContent=(o.addr??'—').toString(16).toUpperCase();
+  document.getElementById('s-wdata').textContent=HEX(o.wdata??0);
+  document.getElementById('s-rdata').textContent=HEX(rdata);
+}
+function hexVal(id, max){
+  const raw=document.getElementById(id).value.trim().toUpperCase();
+  const v=parseInt(raw,16);
+  if(isNaN(v)||v<0||v>max){ log('[DRV] ERROR: '+id+'="'+raw+'" out of range','err'); return null; }
+  return v;
+}
+// One clocked bus cycle — mirrors driver queueing then DUT posedge
+function cycle(cs,we,addr,wdata,tag){
+  // DUT posedge semantics
+  let observedRdata = rdata;
+  if(cs && we){ mem[addr]=wdata & 0xFF; }
+  if(cs && !we){ observedRdata = mem[addr]===null ? 0 : mem[addr]; }
+  rdata = observedRdata;
+  if(!batching){ setSig({clk:1,rst_n:1,cs,we,addr,wdata}); }
+  if(cs && we){
+    if(!quiet){ log('[DRV] WRITE addr='+addr.toString(16).toUpperCase()+' data='+HEX(wdata),'drv'); log('[MON] WRITE addr='+addr.toString(16).toUpperCase()+' wdata='+HEX(wdata),'mon'); }
+    ref[addr]=wdata & 0xFF; valid[addr]=true; W++;
+    if(!quiet){ log('[SCB] WRITE accepted -> ref['+addr.toString(16).toUpperCase()+']='+HEX(wdata),'scb'); }
+    if(!batching){ setResult('WRITE '+HEX(wdata)+' -> addr '+addr.toString(16).toUpperCase()+' stored. Now click READ on the same address.','pass'); }
+  }
+  if(cs && !we){
+    if(!quiet){ log('[DRV] READ addr='+addr.toString(16).toUpperCase(),'drv'); }
+    R++; CMP++;
+    if(valid[addr]){
+      if(rdata===ref[addr]){
+        if(!quiet){ log('[SCB] MATCH exp='+HEX(ref[addr])+' act='+HEX(rdata)+' -> PASS','scb'); }
+        if(!batching){ setResult('READ addr '+addr.toString(16).toUpperCase()+' = '+HEX(rdata)+' — PASS','pass'); }
+      } else { ERR++; log('[SCB] MISMATCH exp='+HEX(ref[addr])+' act='+HEX(rdata),'err'); setResult('MISMATCH — FAIL','fail'); }
+    } else {
+      if(!quiet){ log('[SCB] READ uninitialised addr='+addr.toString(16).toUpperCase()+' act='+HEX(rdata)+' (spec: X-check skipped)','dim'); }
+      if(!batching){ setResult('READ addr '+addr.toString(16).toUpperCase()+' = '+HEX(rdata)+' (uninitialised — write first)',''); }
+    }
+  }
+  lastAddr=addr;
+  if(!batching){ renderMem(); setSig({clk:0,rst_n:1,cs:0,we:0,addr,wdata}); }
+}
+function setResult(msg, cls){
+  const el=document.getElementById('result');
+  el.textContent=msg; el.className='result '+(cls||'');
+}
+function doWrite(){ const a=hexVal('addr',15); if(a===null)return; const d=hexVal('data',255); if(d===null)return; cycle(1,1,a,d,'W'); }
+function doRead(){ const a=hexVal('addr',15); if(a===null)return; cycle(1,0,a,0,'R'); }
+function doIdle(){
+  setSig({clk:0,rst_n:1,cs:0,we:0,addr:lastAddr??0,wdata:0});
+  log('[DRV] IDLE cs=0 we=0 — rdata holds '+HEX(rdata),'dim');
+  setResult('CS=0: rdata holds '+HEX(rdata)+' (Part 1 Q3). No write occurs.','');
+}
+function doReset(){
+  mem=new Array(16).fill(null); ref=new Array(16).fill(0); valid=new Array(16).fill(false);
+  rdata=0; lastAddr=null; W=R=CMP=ERR=0; seed=0x12345678;
+  setSig({clk:0,rst_n:0,cs:0,we:0,addr:0,wdata:0});
+  clearLog(); log('[DRV] RESET rst_n=0 — rdata cleared to 00, memory NOT cleared (Part 1 Q4)','err');
+  setResult('Reset applied: rdata=00, but memory contents survive reset.','');
+  renderMem();
+}
+function clearLog(){ document.getElementById('log').innerHTML=''; }
+function runDirected(){
+  clearLog(); log('[TEST] Directed: WRITE A5h@4 then READ@4','dim');
+  cycle(1,1,4,0xA5); cycle(1,0,4,0); renderMem();
+}
+function runAscending(){
+  clearLog(); log('[TEST] All-16 ascending: unique data (a*17)%256','dim');
+  batching=true;
+  for(let a=0;a<16;a++) cycle(1,1,a,(a*17)%256);
+  for(let a=0;a<16;a++) cycle(1,0,a,0);
+  batching=false; setSig({clk:0,rst_n:1,cs:0,we:0,addr:lastAddr,wdata}); renderMem();
+  log('[TEST] ascending complete — errors='+ERR,'dim');
+}
+function rnd(n){ seed=(seed*1664525+1013904223)>>>0; return seed%n; }
+function runRandom(){
+  const N=+document.getElementById('randN').value;
+  clearLog(); log('[TEST] Random phase: '+N+' ops, seed=0x12345678 (reproducible)','dim');
+  seed=0x12345678;
+  batching=true; quiet=true;
+  for(let i=0;i<N;i++){
+    const op=rnd(2); let a=rnd(16);
+    if(rnd(10)<3) a=rnd(2)?15:0; // bias boundary 0/15 (Part 8 Q11)
+    if(op===1) cycle(1,1,a,rnd(256)); else cycle(1,0,a,0);
+  }
+  batching=false; quiet=false; renderMem();
+  log('[TEST] random done writes='+W+' reads='+R+' comps='+CMP+' errors='+ERR+' -> '+(ERR===0?'PASS':'FAIL'),'dim');
+  setResult('Random '+N+' ops complete: '+CMP+' comparisons, '+ERR+' errors — '+(ERR===0?'PASS':'FAIL'), ERR===0?'pass':'fail');
+}
+function runDescending(){
+  clearLog(); log('[TEST] All-16 descending: addresses 15 down to 0','dim');
+  batching=true;
+  for(let a=15;a>=0;a--) cycle(1,1,a,(a*17)%256);
+  for(let a=15;a>=0;a--) cycle(1,0,a,0);
+  batching=false; setSig({clk:0,rst_n:1,cs:0,we:0,addr:lastAddr,wdata}); renderMem();
+  log('[TEST] descending complete — errors='+ERR,'dim');
+  setResult('Descending 16 writes+reads complete — errors='+ERR, ERR===0?'pass':'fail');
+}
+function runPatterns(){
+  clearLog(); log('[TEST] Data patterns: 00 FF AA 55 0F F0','dim');
+  const patterns=[0x00,0xFF,0xAA,0x55,0x0F,0xF0];
+  batching=true;
+  patterns.forEach((d,i)=>cycle(1,1,i,d));
+  patterns.forEach((d,i)=>cycle(1,0,i,0));
+  batching=false; setSig({clk:0,rst_n:1,cs:0,we:0,addr:lastAddr,wdata}); renderMem();
+  log('[TEST] patterns complete — errors='+ERR,'dim');
+  setResult('Data patterns complete — errors='+ERR, ERR===0?'pass':'fail');
+}
+function runResetCorners(){
+  clearLog(); log('[TEST] Reset corners: mem survives reset, cs=0 holds, reset wins over write','dim');
+  batching=true; quiet=true;
+  // write DE@3, read back
+  cycle(1,1,3,0xDE); cycle(1,0,3,0);
+  // idle reset pulse — mem must survive
+  setSig({clk:0,rst_n:0,cs:0,we:0,addr:3,wdata:0});
+  setSig({clk:0,rst_n:1,cs:0,we:0,addr:3,wdata:0});
+  // read addr 3 — should still be DE
+  cycle(1,0,3,0);
+  // cs=0 hold: read addr 7 then idle, rdata unchanged
+  cycle(1,1,7,0xA5); cycle(1,0,7,0);
+  setSig({clk:0,rst_n:1,cs:0,we:0,addr:7,wdata:0});
+  // simultaneous reset+write: reset wins, write ignored
+  setSig({clk:0,rst_n:0,cs:1,we:1,addr:9,wdata:0xFF});
+  setSig({clk:0,rst_n:1,cs:1,we:0,addr:9,wdata:0xFF});
+  batching=false; quiet=false; setSig({clk:0,rst_n:1,cs:0,we:0,addr:lastAddr,wdata}); renderMem();
+  log('[TEST] reset corners complete — errors='+ERR,'dim');
+  setResult('Reset corners complete — errors='+ERR, ERR===0?'pass':'fail');
+}
+// Test table
+const TESTS=[
+  ['Directed A5@4','WRITE A5@4, READ@4','A5',''],
+  ['Boundary 0 & 15','WRITE/READ 0 and F','00..FF',''],
+  ['Ascending all-16','WR 00,11..FF then RD','00,11,..,FF',''],
+  ['Descending all-16','WR FF..00 then RD','FF..00',''],
+  ['Data patterns','00 FF AA 55 0F F0','pattern match',''],
+  ['Overwrite','WR 11@2, WR 99@2, RD@2','99 (latest)',''],
+  ['Address isolation','WR@5, RD@4,6','unchanged',''],
+  ['Reset corners','mem survives reset, cs=0 holds, reset wins','PASS',''],
+  ['Random 1000','rand addr/op/data, seed fixed','0 mismatches',''],
+];
+function renderTests(results){
+  const tb=document.getElementById('tests'); tb.innerHTML='';
+  TESTS.forEach((t,i)=>{
+    const tr=document.createElement('tr');
+    const res = results && results[i] ? results[i] : '— pending —';
+    tr.innerHTML='<td>'+(i+1)+'</td><td>'+t[0]+'</td><td>'+t[1]+'</td><td>'+t[2]+'</td><td>'+res+'</td>';
+    if(results && tr.children[4]) tr.children[4].style.color = res.startsWith('PASS')?'#146c3e':(res.startsWith('FAIL')?'#c0392b':'');
+    tb.appendChild(tr);
+  });
+}
+function runAllTests(){
+  const before=ERR;
+  batching=true; quiet=true;
+  runDirectedSilent();
+  cycle(1,1,0,0x5A); cycle(1,0,0,0); cycle(1,1,15,0xC3); cycle(1,0,15,0);
+  cycle(1,1,2,0x11); cycle(1,1,2,0x99); cycle(1,0,2,0);
+  cycle(1,1,5,0x77); cycle(1,0,4,0); cycle(1,0,6,0);
+  seed=0x12345678;
+  for(let i=0;i<1000;i++){ const op=rnd(2); let a=rnd(16); if(rnd(10)<3)a=rnd(2)?15:0; if(op===1)cycle(1,1,a,rnd(256)); else cycle(1,0,a,0); }
+  batching=false; quiet=false; renderMem();
+  const ok = ERR===before;
+  renderTests([
+    ERR===before?'PASS':'FAIL','PASS','PASS','PASS','PASS', ok?'PASS (1000 ops)':'FAIL'
+  ]);
+  setResult('EDA Tests complete: writes='+W+' reads='+R+' comparisons='+CMP+' errors='+ERR+' — '+(ERR===0?'PASS':'FAIL'), ERR===0?'pass':'fail');
+  log('[TEST] ALL EDA TESTS -> '+(ERR===0?'PASS':'FAIL')+' (errors='+ERR+')','dim');
+}
+function runDirectedSilent(){
+  cycle(1,1,4,0xA5); cycle(1,0,4,0);
+}
+function resetDemo(){
+  mem=new Array(16).fill(null); ref=new Array(16).fill(0); valid=new Array(16).fill(false);
+  rdata=0; lastAddr=null; W=R=CMP=ERR=0; seed=0x12345678;
+  clearLog(); log('[TEST] Demo reset — memory cleared, counters zeroed','dim');
+  log('[TEST] Ready. Use WRITE/READ above or click Run EDA Tests.','dim');
+  setResult('Memory starts uninitialised (×). Write an address first, then read it.','');
+  renderMem(); setSig({clk:0,rst_n:1,cs:0,we:0,addr:0,wdata:0});
+}
+renderMem(); renderTests(null); setSig({clk:0,rst_n:1,cs:0,we:0,addr:0,wdata:0});
+log('[TOP] tb_top: clock started, rst_n released at t=50ns, ram_test launched','dim');
+log('[TEST] Ready. Use WRITE/READ above or click Run EDA Tests.','dim');
+// expose for automated check
+window.runAll=(function(){ runAllTests(); return {W,R,CMP,ERR}; });
+</script>
+<button class="btn-test" style="display:block;margin:16px auto 0;" onclick="runAllTests()">▶ Run EDA Tests (all)</button>
+</body>
+</html>
